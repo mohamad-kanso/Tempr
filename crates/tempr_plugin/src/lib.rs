@@ -19,6 +19,7 @@ pub mod context;
 pub mod error;
 mod extension;
 pub mod reexport;
+pub mod theme;
 
 pub use command::PluginCommand;
 pub use context::PluginContext;
@@ -31,7 +32,7 @@ use tempr_domain::PluginId;
 
 /// Version of the plugin API the host implements. A plugin declares the
 /// version it was written against; activation rejects a different major.
-pub const PLUGIN_API_VERSION: (u16, u16) = (0, 1);
+pub const PLUGIN_API_VERSION: (u16, u16) = (0, 2);
 
 /// GPUI key context a plugin command binds in: the main window, but not while
 /// the command palette owns the keyboard. Lives here so the host's keymap

@@ -19,6 +19,7 @@ use tempr_db::{DatabaseDriver, EngineId};
 use tempr_domain::{CommandId, PluginId};
 use tempr_events::{AppEvent, EventBus};
 use tempr_plugin::context::Registrations;
+use tempr_plugin::theme::ThemeData;
 use tempr_plugin::{
     COMMAND_CONTEXT, CompletionProvider, PLUGIN_API_VERSION, Panel, Plugin, PluginCommandSpec,
     PluginContext, PluginError, ResultRenderer,
@@ -56,6 +57,7 @@ pub struct PluginService {
     completion_providers: RwLock<Vec<(PluginId, Arc<dyn CompletionProvider>)>>,
     result_renderers: RwLock<Vec<(PluginId, Arc<dyn ResultRenderer>)>>,
     panels: RwLock<Vec<(PluginId, Arc<dyn Panel>)>>,
+    themes: RwLock<Vec<(PluginId, ThemeData)>>,
     plugin_commands: RwLock<Vec<OwnedCommand>>,
     /// Activation order, so `deactivate_all` runs in reverse.
     active: RwLock<Vec<Box<dyn Plugin>>>,
@@ -71,6 +73,7 @@ impl PluginService {
             completion_providers: RwLock::new(Vec::new()),
             result_renderers: RwLock::new(Vec::new()),
             panels: RwLock::new(Vec::new()),
+            themes: RwLock::new(Vec::new()),
             plugin_commands: RwLock::new(Vec::new()),
             active: RwLock::new(Vec::new()),
             report: RwLock::new(ActivationReport::default()),
@@ -189,6 +192,21 @@ impl PluginService {
             }
         }
 
+        {
+            let themes = self.themes.read();
+            for theme in &registrations.themes {
+                if themes
+                    .iter()
+                    .any(|(_, existing)| existing.name == theme.name)
+                {
+                    return Err(PluginError::DuplicateRegistration {
+                        kind: "theme",
+                        id: theme.name.to_string(),
+                    });
+                }
+            }
+        }
+
         for spec in &registrations.commands {
             self.commands.register(CommandContribution {
                 id: spec.id.clone(),
@@ -227,6 +245,12 @@ impl PluginService {
                 .panels
                 .into_iter()
                 .map(|panel| (plugin, panel)),
+        );
+        self.themes.write().extend(
+            registrations
+                .themes
+                .into_iter()
+                .map(|theme| (plugin, theme)),
         );
         self.plugin_commands.write().extend(
             registrations
@@ -310,6 +334,16 @@ impl PluginService {
             .collect()
     }
 
+    /// Plugin-registered themes in activation order. Builtin themes are not
+    /// here: they belong to the UI crate and win a name clash.
+    pub fn themes(&self) -> Vec<ThemeData> {
+        self.themes
+            .read()
+            .iter()
+            .map(|(_, theme)| theme.clone())
+            .collect()
+    }
+
     pub fn activation_report(&self) -> ActivationReport {
         self.report.read().clone()
     }
@@ -338,6 +372,7 @@ impl PluginService {
         self.completion_providers.write().clear();
         self.result_renderers.write().clear();
         self.panels.write().clear();
+        self.themes.write().clear();
     }
 }
 
@@ -514,6 +549,8 @@ mod tests {
         fail: bool,
         panics: bool,
         registers_driver: bool,
+        theme: Option<&'static str>,
+        fail_late: bool,
         deactivated: Arc<AtomicUsize>,
         requires_ok: Arc<AtomicUsize>,
         dependency_marker: Option<Arc<AtomicUsize>>,
@@ -534,6 +571,8 @@ mod tests {
                 fail: false,
                 panics: false,
                 registers_driver: false,
+                theme: None,
+                fail_late: false,
                 deactivated: Arc::default(),
                 requires_ok: Arc::default(),
                 dependency_marker: None,
@@ -580,6 +619,15 @@ mod tests {
                 &[],
                 |_window, _cx, _context| CommandOutcome::done("ok"),
             ))?;
+            if let Some(name) = self.theme {
+                cx.register_theme(theme(name))?;
+            }
+            if self.fail_late {
+                return Err(PluginError::ActivationFailed {
+                    plugin: self.manifest.id.to_string(),
+                    message: "failed after registering".into(),
+                });
+            }
             self.activated.fetch_add(1, Ordering::SeqCst);
             self.requires_ok.fetch_add(1, Ordering::SeqCst);
             Ok(())
@@ -604,6 +652,91 @@ mod tests {
         ) -> Result<Box<dyn DriverConnection>, DriverError> {
             Err(DriverError::Unsupported("fake".into()))
         }
+    }
+
+    fn theme(name: &'static str) -> ThemeData {
+        use tempr_plugin::theme::{Appearance, ThemeColors, ThemeFonts};
+        ThemeData {
+            name: name.into(),
+            appearance: Appearance::Dark,
+            colors: ThemeColors {
+                surface: 1,
+                surface_raised: 2,
+                surface_input: 3,
+                border: 4,
+                text: 5,
+                text_dim: 6,
+                accent: 7,
+                selection: 8,
+                error: 9,
+                warning: 10,
+                success: 11,
+                gutter: 12,
+                current_line: 13,
+            },
+            highlight: [0; tempr_domain::HighlightKind::COUNT],
+            fonts: ThemeFonts {
+                ui_family: "sans".into(),
+                ui_size: 14.0,
+                mono_family: "monospace".into(),
+                mono_size: 13.0,
+            },
+        }
+    }
+
+    #[test]
+    fn a_plugin_theme_is_listed_after_activation() {
+        let mut plugin = FakePlugin::new("dev.tempr.themed");
+        plugin.theme = Some("midnight");
+
+        let service = service();
+        let report = service.activate_all(vec![Box::new(plugin)]);
+
+        assert!(report.all_activated(), "{:?}", report.failed);
+        let names: Vec<_> = service
+            .themes()
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        assert_eq!(names, ["midnight"]);
+    }
+
+    #[test]
+    fn a_second_plugin_with_the_same_theme_name_fails_and_leaves_no_trace() {
+        let mut first = FakePlugin::new("dev.tempr.first");
+        first.theme = Some("midnight");
+        let mut second = FakePlugin::new("dev.tempr.second");
+        second.theme = Some("midnight");
+
+        let service = service();
+        let report = service.activate_all(vec![Box::new(first), Box::new(second)]);
+
+        assert_eq!(report.activated.len(), 1);
+        assert_eq!(report.failed.len(), 1);
+        assert!(
+            report.failed[0].1.contains("duplicate theme"),
+            "{:?}",
+            report.failed
+        );
+        assert_eq!(service.themes().len(), 1);
+        assert_eq!(
+            service.command_specs().len(),
+            1,
+            "the loser's command must not leak"
+        );
+    }
+
+    #[test]
+    fn a_failed_plugins_theme_is_discarded() {
+        let mut plugin = FakePlugin::new("dev.tempr.themed");
+        plugin.theme = Some("midnight");
+        plugin.fail_late = true;
+
+        let service = service();
+        let report = service.activate_all(vec![Box::new(plugin)]);
+
+        assert_eq!(report.failed.len(), 1);
+        assert!(service.themes().is_empty());
     }
 
     fn service() -> Arc<PluginService> {
