@@ -110,6 +110,22 @@ impl ThemeService {
         })
     }
 
+    /// Resolve with no `[theme]` settings: the default theme, no overrides.
+    /// For hosts and tests that have no settings file to read.
+    pub fn resolve_defaults(
+        builtin: Vec<ThemeData>,
+        default_name: &str,
+        settings_path: Option<PathBuf>,
+    ) -> Result<ThemeStartup, ThemeError> {
+        Self::resolve(
+            builtin,
+            Vec::new(),
+            default_name,
+            &ThemeSettings::default(),
+            settings_path,
+        )
+    }
+
     /// Registered theme names in the order `cycle` walks them.
     pub fn names(&self) -> Vec<String> {
         self.themes.iter().map(|t| t.name.to_string()).collect()

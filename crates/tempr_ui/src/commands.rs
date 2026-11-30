@@ -153,6 +153,7 @@ pub fn core_commands() -> Vec<CommandSpec> {
             MW,
             &["ctrl-shift-r", "cmd-shift-r"],
         ),
+        spec::<mw::CycleTheme>("Theme: Cycle", "View", MW, &["ctrl-alt-t", "cmd-alt-t"]),
         spec::<mw::RefreshIncremental>(
             "Schema: Refresh (Incremental)",
             "Schema",

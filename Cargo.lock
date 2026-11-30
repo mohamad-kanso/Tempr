@@ -6110,6 +6110,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_tokio",
+ "tempfile",
  "tempr_db",
  "tempr_domain",
  "tempr_editor",

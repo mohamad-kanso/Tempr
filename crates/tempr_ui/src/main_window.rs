@@ -23,7 +23,7 @@ use tempr_events::{AppEvent, EventBus};
 use tempr_plugin::{CommandContext, PluginCommand};
 use tempr_services::{
     CommandService, ConnectionService, IntelligenceService, PluginService, QueryService,
-    RefreshPath, RowSink, SchemaService, ServiceError,
+    RefreshPath, RowSink, SchemaService, ServiceError, ThemeService,
 };
 
 use crate::commands;
@@ -47,6 +47,7 @@ actions!(
 );
 
 actions!(schema, [Refresh, RefreshIncremental, RefreshAllSchemas]);
+actions!(theme, [CycleTheme]);
 
 pub const KEY_CONTEXT: &str = "MainWindow";
 /// Binding context for main-window commands: active only while no overlay
@@ -97,6 +98,7 @@ pub struct Services {
     pub schema: Arc<SchemaService>,
     pub intelligence: Arc<IntelligenceService>,
     pub plugin: Arc<PluginService>,
+    pub theme: Arc<ThemeService>,
     /// Directory plugins may write exports to. `None` when no workspace is
     /// configured — a plugin command must report that, not guess a path.
     pub workspace_root: Option<PathBuf>,
@@ -322,6 +324,32 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self.refresh_schema(true, false, cx);
+    }
+
+    /// Switch to the next theme, repaint every window, and remember the
+    /// choice. The file write runs on the tokio runtime; a failure to save
+    /// leaves the switch in place for this session and says so.
+    fn cycle_theme_action(&mut self, _: &CycleTheme, _: &mut Window, cx: &mut Context<Self>) {
+        let next = self.services.theme.cycle();
+        let name = next.name.to_string();
+        cx.set_global(Theme::new(next));
+        cx.refresh_windows();
+        self.set_status(format!("Theme: {name}"), false, cx);
+
+        let service = self.services.theme.clone();
+        let task = gpui_compat::spawn_tokio(cx, async move { service.persist().await });
+        cx.spawn(async move |this, cx| {
+            let failure = match task.await {
+                Ok(Ok(())) => return,
+                Ok(Err(e)) => e.to_string(),
+                Err(join) => join.to_string(),
+            };
+            this.update(cx, |this, cx| {
+                this.set_status(format!("Theme: {name} (not saved: {failure})"), true, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn refresh_schema(&mut self, all: bool, incremental: bool, cx: &mut Context<Self>) {
@@ -724,6 +752,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::refresh_schema_action))
             .on_action(cx.listener(Self::refresh_incremental_action))
             .on_action(cx.listener(Self::refresh_all_action))
+            .on_action(cx.listener(Self::cycle_theme_action))
             .on_action(cx.listener(Self::plugin_command_action))
             .relative()
             .flex()
@@ -957,6 +986,14 @@ mod view_tests {
     /// The driver's connect/execute finish on tokio threads, so the test has
     /// to keep draining the foreground queue until the state it waits for
     /// shows up. The bound turns a stuck bridge into a failure, not a hang.
+    /// The builtin themes with no settings file: enough for any test that
+    /// does not care which theme is active.
+    fn test_theme() -> Arc<ThemeService> {
+        ThemeService::resolve_defaults(theme::builtin::all(), theme::builtin::DEFAULT_NAME, None)
+            .expect("builtin themes")
+            .service
+    }
+
     fn settle(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
         for _ in 0..500 {
             cx.run_until_parked();
@@ -1038,6 +1075,7 @@ mod view_tests {
             schema,
             intelligence,
             plugin,
+            theme: test_theme(),
             workspace_root: None,
         };
         let root = cx.add_window(|window, cx| {
@@ -1131,6 +1169,7 @@ mod view_tests {
             schema,
             intelligence: intelligence.clone(),
             plugin,
+            theme: test_theme(),
             workspace_root: None,
         };
         let root = cx.add_window(|window, cx| {
@@ -1190,6 +1229,7 @@ mod view_tests {
             schema,
             intelligence,
             plugin,
+            theme: test_theme(),
             workspace_root: None,
         };
         let root = cx.add_window(|window, cx| {
@@ -1303,6 +1343,7 @@ mod view_tests {
             schema,
             intelligence,
             plugin: plugin_service,
+            theme: test_theme(),
             workspace_root: Some(PathBuf::from("/tmp/tempr-test")),
         };
         (services, specs)
@@ -1328,6 +1369,103 @@ mod view_tests {
         assert!(
             status.contains("Exported 2 rows"),
             "the command's outcome must reach the status bar, got {status:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn ctrl_alt_t_switches_the_theme_and_remembers_the_choice(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let settings = dir.path().join("settings.toml");
+        let (mut services, specs) = services_with_plugin(CounterPlugin::new("ctrl-alt-y"));
+        services.theme = ThemeService::resolve_defaults(
+            theme::builtin::all(),
+            theme::builtin::DEFAULT_NAME,
+            Some(settings.clone()),
+        )
+        .expect("builtin themes")
+        .service;
+        let active = services.theme.active();
+        cx.update(|cx| {
+            gpui_tokio::init(cx);
+            commands::install(cx, &services.command, &specs);
+            cx.set_global(Theme::new(active));
+        });
+        let root = cx.add_window(|window, cx| {
+            MainWindow::new(services, None, DevOptions::default(), window, cx)
+        });
+        let window = *root;
+        draw(cx, window);
+        let (name, surface) = cx.read(|cx| {
+            (
+                theme::theme(cx).name.to_string(),
+                theme::theme(cx).colors.surface,
+            )
+        });
+        assert_eq!(name, theme::builtin::DARK_NAME);
+
+        press(cx, window, "ctrl-alt-t");
+        draw(cx, window);
+
+        let (name, light_surface) = cx.read(|cx| {
+            (
+                theme::theme(cx).name.to_string(),
+                theme::theme(cx).colors.surface,
+            )
+        });
+        assert_eq!(
+            name,
+            theme::builtin::LIGHT_NAME,
+            "the global follows the command"
+        );
+        assert_ne!(light_surface, surface, "the repaint reads the new surface");
+        let status = cx.read(|cx| root.read(cx).expect("root").status.clone());
+        assert_eq!(status, "Theme: tempr-light");
+
+        settle(cx, |_| settings.exists());
+        let saved = std::fs::read_to_string(&settings).expect("settings written");
+        assert!(saved.contains("tempr-light"), "{saved}");
+
+        press(cx, window, "ctrl-alt-t");
+        let name = cx.read(|cx| theme::theme(cx).name.to_string());
+        assert_eq!(name, theme::builtin::DARK_NAME, "cycling wraps");
+    }
+
+    #[gpui::test]
+    fn a_failed_save_keeps_the_switch_and_says_so(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let settings = dir.path().join("settings.toml");
+        std::fs::write(&settings, "[keybindings\nbroken").expect("write");
+        let (mut services, specs) = services_with_plugin(CounterPlugin::new("ctrl-alt-y"));
+        services.theme = ThemeService::resolve_defaults(
+            theme::builtin::all(),
+            theme::builtin::DEFAULT_NAME,
+            Some(settings.clone()),
+        )
+        .expect("builtin themes")
+        .service;
+        let active = services.theme.active();
+        cx.update(|cx| {
+            gpui_tokio::init(cx);
+            commands::install(cx, &services.command, &specs);
+            cx.set_global(Theme::new(active));
+        });
+        let root = cx.add_window(|window, cx| {
+            MainWindow::new(services, None, DevOptions::default(), window, cx)
+        });
+        let window = *root;
+        draw(cx, window);
+
+        press(cx, window, "ctrl-alt-t");
+
+        settle(cx, |cx| {
+            cx.read(|cx| root.read(cx).expect("root").status.contains("not saved"))
+        });
+        let name = cx.read(|cx| theme::theme(cx).name.to_string());
+        assert_eq!(name, theme::builtin::LIGHT_NAME, "the switch stands");
+        assert_eq!(
+            std::fs::read_to_string(&settings).expect("read"),
+            "[keybindings\nbroken",
+            "a settings file that does not parse is never overwritten"
         );
     }
 
