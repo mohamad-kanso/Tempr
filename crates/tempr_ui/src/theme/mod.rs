@@ -160,7 +160,21 @@ mod tests {
                         .split("theme::")
                         .skip(1)
                         .any(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
-                if hex || removed_const {
+                let named = [
+                    "white()", "black()", "red()", "green()", "blue()", "yellow()", "hsla(",
+                    "rgba(",
+                ]
+                .iter()
+                .any(|call| {
+                    // A call, not the tail of another identifier (`anchored()`).
+                    code.match_indices(call).any(|(i, _)| {
+                        !code[..i]
+                            .chars()
+                            .next_back()
+                            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    })
+                });
+                if hex || removed_const || named {
                     offenders.push(format!("{}:{}: {}", file.display(), n + 1, line.trim()));
                 }
             }

@@ -70,7 +70,13 @@ impl ThemeService {
         let default = themes
             .iter()
             .position(|t| t.name.as_ref() == default_name)
-            .unwrap_or(0);
+            .unwrap_or_else(|| {
+                notices.push(format!(
+                    "default theme `{default_name}` is not registered; using `{}`",
+                    themes[0].name
+                ));
+                0
+            });
         let active = match settings.name.as_deref() {
             None => default,
             Some(wanted) => themes
@@ -319,6 +325,16 @@ mod tests {
 
         assert!(service.select("nope").is_none());
         assert_eq!(service.active_name(), "tempr-dark");
+    }
+
+    #[test]
+    fn a_default_that_is_not_registered_is_reported() {
+        let startup =
+            ThemeService::resolve(builtins(), vec![], "nope", &ThemeSettings::default(), None)
+                .unwrap();
+
+        assert_eq!(startup.service.active_name(), "tempr-dark");
+        assert!(startup.notice.expect("a notice").contains("nope"));
     }
 
     #[test]
