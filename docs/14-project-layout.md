@@ -191,14 +191,14 @@ graph TD
     events --> domain
 ```
 
-### Layer Rules (enforced by Cargo)
+### Layer Rules (enforced by Cargo and `architecture.rs`)
 
 | Rule | Violation |
 |---|---|
 | `tempr_domain` depends on no internal crate | Compile error if any internal import added |
-| `tempr_ui` is never imported by another crate | Checked via dependency graph review |
-| `tempr_db_postgres` imports only `tempr_db`, `tempr_plugin`, `tempr_domain` | `cargo clippy` + workspace lint on dependency declarations |
-| A plugin crate (anything under `plugins/`) imports only `tempr_plugin` | `cargo deny` bans list + dependency review |
+| `tempr_ui` is never imported by another crate | `crates/tempr/tests/architecture.rs` (D40) |
+| `tempr_db_postgres` imports only `tempr_db`, `tempr_plugin`, `tempr_domain`, `tempr_events` | `crates/tempr/tests/architecture.rs` exact edge allowlist (D40) |
+| A plugin crate (anything under `plugins/`) imports only `tempr_plugin` | `crates/tempr/tests/architecture.rs` finds plugin crates by manifest location, so a new one cannot widen its own edges (D40) |
 | Binary crate is the only crate with `main()` | `[[bin]]` vs `[[lib]]` distinction in Cargo |
 
 ## Future Considerations

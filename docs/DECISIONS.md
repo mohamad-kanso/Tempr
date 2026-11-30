@@ -59,6 +59,7 @@
 | D37 | 2026-11-19 | `ResultRenderer::render_cell` returns `AnyElement`; the chain is fixed at grid construction and NULL never reaches a plugin | Claude (Phase 4 stage 1) |
 | D38 | 2026-11-19 | Plugin activation is ordered, atomic and panic-isolated; services are wired to the registries after activation, not in constructors | Claude (Phase 4 stage 1) |
 | D39 | 2026-11-19 | Every build/test/run in this project executes under a 4 GB memory cap | User directive |
+| D40 | 2026-11-20 | Layer rules are enforced by an allowlist test over `cargo metadata` (new dev-dependency `cargo_metadata`) | Claude (user-approved next step) |
 
 ---
 
@@ -449,3 +450,12 @@
 **Decision**: All builds, tests, lints and GUI runs go through `scripts/capped.sh`, which executes the command in a `systemd-run --user --scope` with `MemoryMax=4G` and `MemorySwapMax=0`. `.cargo/config.toml` sets `build.jobs = 1`. Both limits are overridable only deliberately (`TEMPR_MEMORY_MAX`, `TEMPR_MEMORY_SWAP_MAX`).
 **Why**: GPUI debug links are memory-hungry, and running several cargo invocations plus a GUI at once previously took the machine down. A hard cgroup cap makes the failure local to one command instead of the session, and `jobs = 1` prevents independent rustc processes from stacking.
 **Consequences**: a capped build that dies at 4 GB must be narrowed (`-p <crate>`) rather than given more memory; the remedy is scoping, not raising the cap. CI is unaffected (it has its own limits). Contributors who bypass the wrapper lose the protection, so `CLAUDE.md` names the wrapper in every command.
+
+---
+
+## D40 — Layer rules are enforced by a test over `cargo metadata` (2026-11-20)
+
+**By**: Claude, picking the next step the user was offered after a `cargo-modules` survey of the workspace.
+**Decision**: `crates/tempr/tests/architecture.rs` reads the workspace graph with the `cargo_metadata` crate (`--no-deps`, dev-dependencies excluded) and checks it against an exact allowlist of internal edges per crate. It also asserts that only the binary depends on `tempr_ui`, that only `tempr_ui` and `tempr_plugin` name `gpui*`, that plugin crates import only `tempr_plugin`, and that every workspace crate is classified. A second test seeds each violation into a synthetic graph so the checker cannot pass while enforcing nothing.
+**Why**: D6 (no business logic in UI) and the dependency rule were "enforced by Cargo" only in the sense that a missing `[dependencies]` line fails to compile; adding the line is the violation, and nothing caught it except review. `cargo modules --acyclic` is unusable for this (it reports method-to-own-type cycles) and is per-crate, so it cannot see cross-crate edges. `cargo_metadata` was chosen over `guppy`: it is already the format `cargo metadata` emits, pulls in four small crates (`camino`, `semver`, `cargo-platform`, `cargo_metadata`) and needs no graph queries, only direct edges.
+**Consequences**: a legitimate new internal edge now requires editing `ALLOWED` in the same PR, which is the intended review prompt. Only direct dependencies are checked, so a transitive path to GPUI (`tempr_services` → `tempr_plugin` → `gpui`) is allowed by design, as docs/14-project-layout.md already states. The dependency is dev-only and passes `cargo deny check`.
