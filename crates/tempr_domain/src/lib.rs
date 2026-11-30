@@ -4,6 +4,7 @@
 pub mod command;
 pub mod completion;
 pub mod connection;
+pub mod highlight;
 pub mod history;
 pub mod ids;
 pub mod query;
@@ -14,6 +15,7 @@ pub mod workspace;
 pub use command::{CommandId, KeybindingOverrides};
 pub use completion::{CompletionItem, CompletionKind, PluginCompletionRequest};
 pub use connection::{Connection, ConnectionState, DriverKind, SecretRef, TlsMode};
+pub use highlight::HighlightKind;
 pub use history::HistoryEntry;
 pub use ids::{
     ConnectionId, HistoryEntryId, PluginId, QueryId, QueryRunId, SchemaObjectId, SchemaSnapshotId,

@@ -57,48 +57,7 @@ fn kind_of(node: &Node) -> Option<StatementKind> {
     })
 }
 
-/// Highlight classes — the vocabulary of `queries/highlights.scm`, owned by
-/// this crate so the UI's colour mapping is an exhaustive `match`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum HighlightKind {
-    Keyword,
-    KeywordOperator,
-    String,
-    Number,
-    Boolean,
-    Comment,
-    FunctionCall,
-    Type,
-    Variable,
-    Field,
-    Parameter,
-    Operator,
-    Punctuation,
-    /// A capture the query defines but Tempr does not style specially.
-    Other,
-}
-
-impl HighlightKind {
-    /// Map a capture name from `highlights.scm` to a kind.
-    pub fn from_capture(name: &str) -> Self {
-        match name {
-            "keyword" | "conditional" | "attribute" | "storageclass" => Self::Keyword,
-            "keyword.operator" => Self::KeywordOperator,
-            "string" => Self::String,
-            "number" | "float" => Self::Number,
-            "boolean" => Self::Boolean,
-            "comment" => Self::Comment,
-            "function.call" => Self::FunctionCall,
-            "type" | "type.builtin" | "type.qualifier" => Self::Type,
-            "variable" => Self::Variable,
-            "field" => Self::Field,
-            "parameter" => Self::Parameter,
-            "operator" => Self::Operator,
-            "punctuation.delimiter" | "punctuation.bracket" => Self::Punctuation,
-            _ => Self::Other,
-        }
-    }
-}
+pub use tempr_domain::HighlightKind;
 
 /// A highlight: byte range + kind. Sorted by range, one per node range.
 #[derive(Debug, Clone, PartialEq, Eq)]
