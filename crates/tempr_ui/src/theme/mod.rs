@@ -1,12 +1,11 @@
 //! Theming. `Theme` is the GPUI global every component reads at render time
 //! (docs/11-gpui.md → Theming); `builtin` holds the themes that ship with
-//! the app. The module-level palette consts below are the old placeholder and
-//! are deleted once the call sites migrate (Phase 4 stage 2).
+//! the app. There are no palette consts: a colour is read from the theme.
 
 pub mod builtin;
 
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use gpui::{App, Global};
 use tempr_plugin::theme::ThemeData;
@@ -37,58 +36,19 @@ impl Deref for Theme {
 
 impl Global for Theme {}
 
-/// The active theme. Panics if the host never installed one, which is a
-/// startup bug, not a runtime condition.
+/// An owned handle to the active theme, for a render function that also
+/// needs `cx` mutably.
+pub fn active(cx: &App) -> Theme {
+    theme(cx).clone()
+}
+
+/// The active theme. The binary installs the resolved theme before the first
+/// frame; if none is installed (a component test, or a mis-wired host) the
+/// builtin dark theme answers instead of panicking in `render`.
 pub fn theme(cx: &App) -> &Theme {
-    cx.global::<Theme>()
-}
-
-pub const SURFACE: u32 = 0x1e1e2e;
-pub const SURFACE_RAISED: u32 = 0x181825;
-pub const SURFACE_INPUT: u32 = 0x11111b;
-pub const BORDER: u32 = 0x313244;
-pub const TEXT: u32 = 0xcdd6f4;
-pub const TEXT_DIM: u32 = 0x6c7086;
-pub const ACCENT: u32 = 0x89b4fa;
-pub const SELECTION: u32 = 0x89b4fa;
-pub const ERROR: u32 = 0xf38ba8;
-pub const WARNING: u32 = 0xf9e2af;
-pub const SUCCESS: u32 = 0xa6e3a1;
-
-// Syntax highlight colors keyed by tree-sitter capture name (queries/highlights.scm).
-pub const HL_KEYWORD: u32 = 0x89b4fa;
-pub const HL_KEYWORD_OPERATOR: u32 = 0xcba6f7;
-pub const HL_STRING: u32 = 0xa6e3a1;
-pub const HL_NUMBER: u32 = 0xfab387;
-pub const HL_COMMENT: u32 = 0x6c7086;
-pub const HL_FUNCTION: u32 = 0x89dceb;
-pub const HL_TYPE: u32 = 0xf9e2af;
-pub const HL_OPERATOR: u32 = 0x94e2d5;
-pub const HL_PUNCTUATION: u32 = 0x9399b2;
-pub const EDITOR_GUTTER: u32 = 0x45475a;
-pub const EDITOR_CURRENT_LINE: u32 = 0x24243a;
-
-/// Color for a highlight kind (exhaustive: adding a kind in `tempr_editor`
-/// fails to compile here until it has a colour).
-pub fn highlight_color(kind: tempr_editor::HighlightKind) -> u32 {
-    use tempr_editor::HighlightKind as K;
-    match kind {
-        K::Keyword => HL_KEYWORD,
-        K::KeywordOperator => HL_KEYWORD_OPERATOR,
-        K::String => HL_STRING,
-        K::Number | K::Boolean => HL_NUMBER,
-        K::Comment => HL_COMMENT,
-        K::FunctionCall | K::Parameter => HL_FUNCTION,
-        K::Type => HL_TYPE,
-        K::Operator => HL_OPERATOR,
-        K::Punctuation => HL_PUNCTUATION,
-        K::Variable | K::Field | K::Other => TEXT,
-    }
-}
-
-/// Translucent selection fill shared by every text component.
-pub fn selection_fill() -> gpui::Rgba {
-    gpui::rgba((SELECTION << 8) | 0x40)
+    static FALLBACK: OnceLock<Theme> = OnceLock::new();
+    cx.try_global::<Theme>()
+        .unwrap_or_else(|| FALLBACK.get_or_init(|| Theme::new(builtin::dark())))
 }
 
 #[cfg(test)]
@@ -114,10 +74,10 @@ mod tests {
         (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
     }
 
-    /// Migration guard: the dark builtin must reproduce the old palette
-    /// exactly, or the first frame after the const migration would shift.
+    /// Golden values: `tempr-dark` is the palette the app shipped with, so the
+    /// first frame after the const migration must not shift.
     #[test]
-    fn tempr_dark_reproduces_the_placeholder_palette() {
+    fn tempr_dark_is_the_palette_the_app_shipped_with() {
         let dark = Theme::new(builtin::dark());
         let c = &dark.colors;
 
@@ -138,29 +98,78 @@ mod tests {
                 c.current_line,
             ],
             [
-                SURFACE,
-                SURFACE_RAISED,
-                SURFACE_INPUT,
-                BORDER,
-                TEXT,
-                TEXT_DIM,
-                ACCENT,
-                SELECTION,
-                ERROR,
-                WARNING,
-                SUCCESS,
-                EDITOR_GUTTER,
-                EDITOR_CURRENT_LINE,
+                0x1e1e2e, 0x181825, 0x11111b, 0x313244, 0xcdd6f4, 0x6c7086, 0x89b4fa, 0x89b4fa,
+                0xf38ba8, 0xf9e2af, 0xa6e3a1, 0x45475a, 0x24243a,
             ]
         );
+        let expected = |kind: HighlightKind| match kind {
+            HighlightKind::Keyword => 0x89b4fa,
+            HighlightKind::KeywordOperator => 0xcba6f7,
+            HighlightKind::String => 0xa6e3a1,
+            HighlightKind::Number | HighlightKind::Boolean => 0xfab387,
+            HighlightKind::Comment => 0x6c7086,
+            HighlightKind::FunctionCall | HighlightKind::Parameter => 0x89dceb,
+            HighlightKind::Type => 0xf9e2af,
+            HighlightKind::Operator => 0x94e2d5,
+            HighlightKind::Punctuation => 0x9399b2,
+            HighlightKind::Variable | HighlightKind::Field | HighlightKind::Other => 0xcdd6f4,
+        };
         for kind in HighlightKind::ALL {
-            assert_eq!(
-                dark.highlight_color(kind),
-                highlight_color(kind),
-                "{kind:?}"
-            );
+            assert_eq!(dark.highlight_color(kind), expected(kind), "{kind:?}");
         }
-        assert_eq!(dark.selection_fill(), selection_fill());
+        assert_eq!(dark.selection_fill(), gpui::rgba((0x89b4fa << 8) | 0x40));
+    }
+
+    /// The exit criterion for stage 2: no component hard-codes a colour or
+    /// reaches for a removed palette const, so a theme switch cannot leave
+    /// a placeholder behind. Scans non-test code outside `theme/`.
+    #[test]
+    fn components_hard_code_no_colours() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|n| n != "theme") {
+                        sources(&path, out);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &mut files);
+        assert!(files.len() > 5, "the scan found no sources under {root:?}");
+
+        let mut offenders = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let production = text.split("#[cfg(test)]").next().unwrap();
+            for (n, line) in production.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                let hex = code.match_indices("0x").any(|(i, _)| {
+                    code[i + 2..]
+                        .chars()
+                        .take_while(char::is_ascii_hexdigit)
+                        .count()
+                        == 6
+                });
+                let removed_const = code.contains("theme::")
+                    && code
+                        .split("theme::")
+                        .skip(1)
+                        .any(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
+                if hex || removed_const {
+                    offenders.push(format!("{}:{}: {}", file.display(), n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "hard-coded colours:\n{}",
+            offenders.join("\n")
+        );
     }
 
     #[test]

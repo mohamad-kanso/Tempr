@@ -33,7 +33,7 @@ use crate::components::{
 use crate::events::{self, UiEvent};
 use crate::gpui_compat;
 use crate::scroll_bench::ScrollBench;
-use crate::theme;
+use crate::theme::{self, Theme};
 
 actions!(
     main_window,
@@ -690,12 +690,12 @@ impl MainWindow {
         }
     }
 
-    fn connection_dot_color(&self) -> u32 {
+    fn connection_dot_color(&self, theme: &Theme) -> u32 {
         match self.connection_state {
-            ConnectionState::Connected => theme::SUCCESS,
-            ConnectionState::Connecting | ConnectionState::Reconnecting => theme::ACCENT,
-            ConnectionState::Failed => theme::ERROR,
-            ConnectionState::Disconnected => theme::TEXT_DIM,
+            ConnectionState::Connected => theme.colors.success,
+            ConnectionState::Connecting | ConnectionState::Reconnecting => theme.colors.accent,
+            ConnectionState::Failed => theme.colors.error,
+            ConnectionState::Disconnected => theme.colors.text_dim,
         }
     }
 }
@@ -713,6 +713,7 @@ impl Focusable for MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::active(cx);
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -728,23 +729,24 @@ impl Render for MainWindow {
             .flex()
             .flex_col()
             .size_full()
-            .bg(rgb(theme::SURFACE))
-            .text_color(rgb(theme::TEXT))
-            .text_size(px(14.))
+            .bg(rgb(theme.colors.surface))
+            .text_color(rgb(theme.colors.text))
+            .font_family(theme.fonts.ui_family.clone())
+            .text_size(px(theme.fonts.ui_size))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .p_2()
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme.colors.surface_raised))
                     .border_b_1()
-                    .border_color(rgb(theme::BORDER))
-                    .child(div().text_color(rgb(theme::ACCENT)).child("SQL"))
+                    .border_color(rgb(theme.colors.border))
+                    .child(div().text_color(rgb(theme.colors.accent)).child("SQL"))
                     .child(
                         div()
                             .flex_1()
-                            .text_color(rgb(theme::TEXT_DIM))
+                            .text_color(rgb(theme.colors.text_dim))
                             .text_size(px(12.))
                             .child("ctrl-enter runs the statement under the cursor · ctrl-shift-enter runs all · ctrl-shift-p commands"),
                     ),
@@ -753,7 +755,7 @@ impl Render for MainWindow {
                 div()
                     .h(px(260.))
                     .border_b_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(rgb(theme.colors.border))
                     .child(self.editor.clone()),
             )
             .child(div().flex_1().min_h_0().child(self.grid.clone()))
@@ -765,32 +767,32 @@ impl Render for MainWindow {
                     .gap_2()
                     .h(px(28.))
                     .px_3()
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme.colors.surface_raised))
                     .border_t_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(rgb(theme.colors.border))
                     .text_size(px(12.))
                     .child(
                         div()
                             .size(px(8.))
                             .rounded_full()
-                            .bg(rgb(self.connection_dot_color())),
+                            .bg(rgb(self.connection_dot_color(&theme))),
                     )
                     .child(
                         div()
                             .text_color(rgb(if self.status_is_error {
-                                theme::ERROR
+                                theme.colors.error
                             } else {
-                                theme::TEXT_DIM
+                                theme.colors.text_dim
                             }))
                             .child(self.status.clone()),
                     )
                     .children(self.diagnostics.map(|summary| {
                         let color = if summary.errors > 0 {
-                            theme::ERROR
+                            theme.colors.error
                         } else if summary.warnings > 0 {
-                            theme::WARNING
+                            theme.colors.warning
                         } else {
-                            theme::TEXT_DIM
+                            theme.colors.text_dim
                         };
                         div()
                             .ml_auto()

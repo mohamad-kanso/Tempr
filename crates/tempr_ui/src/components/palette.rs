@@ -13,7 +13,7 @@ use tempr_domain::CommandId;
 use tempr_services::{CommandMatch, CommandService};
 
 use crate::components::{Input, InputEvent};
-use crate::theme;
+use crate::theme::{self, Theme};
 
 actions!(palette, [SelectNext, SelectPrev, Dismiss]);
 
@@ -156,7 +156,7 @@ impl Palette {
         cx.emit(PaletteEvent::Dismissed);
     }
 
-    fn render_row(&self, ix: usize) -> gpui::AnyElement {
+    fn render_row(&self, theme: &Theme, ix: usize) -> gpui::AnyElement {
         let hit = &self.matches[ix];
         let selected = ix == self.selected;
         let keys = hit.meta.keystrokes.join("  ");
@@ -170,9 +170,9 @@ impl Palette {
             .h(px(ROW_HEIGHT))
             .px_3()
             .bg(rgb(if selected {
-                theme::BORDER
+                theme.colors.border
             } else {
-                theme::SURFACE_RAISED
+                theme.colors.surface_raised
             }))
             .child(
                 div()
@@ -180,16 +180,16 @@ impl Palette {
                     .gap_2()
                     .child(
                         div()
-                            .text_color(rgb(theme::TEXT))
+                            .text_color(rgb(theme.colors.text))
                             .child(hit.meta.title.clone()),
                     )
                     .child(
                         div()
-                            .text_color(rgb(theme::TEXT_DIM))
+                            .text_color(rgb(theme.colors.text_dim))
                             .child(hit.meta.category.clone()),
                     ),
             )
-            .child(div().text_color(rgb(theme::ACCENT)).child(keys))
+            .child(div().text_color(rgb(theme.colors.accent)).child(keys))
             .into_any_element()
     }
 }
@@ -202,6 +202,7 @@ impl Focusable for Palette {
 
 impl Render for Palette {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::active(cx);
         if !self.open {
             return div().into_any_element();
         }
@@ -228,9 +229,9 @@ impl Render for Palette {
                     .w(px(620.))
                     .flex()
                     .flex_col()
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme.colors.surface_raised))
                     .border_1()
-                    .border_color(rgb(theme::ACCENT))
+                    .border_color(rgb(theme.colors.accent))
                     .rounded_md()
                     .shadow_lg()
                     .child(div().p_2().child(self.input.clone()))
@@ -239,8 +240,11 @@ impl Render for Palette {
                             uniform_list(
                                 "palette-rows",
                                 self.matches.len(),
-                                cx.processor(|this, range: std::ops::Range<usize>, _w, _cx| {
-                                    range.map(|ix| this.render_row(ix)).collect::<Vec<_>>()
+                                cx.processor(|this, range: std::ops::Range<usize>, _w, cx| {
+                                    let theme = theme::active(cx);
+                                    range
+                                        .map(|ix| this.render_row(&theme, ix))
+                                        .collect::<Vec<_>>()
                                 }),
                             )
                             .track_scroll(&self.scroll_handle)
@@ -252,7 +256,7 @@ impl Render for Palette {
                             .px_3()
                             .py_1()
                             .text_size(px(11.))
-                            .text_color(rgb(theme::TEXT_DIM))
+                            .text_color(rgb(theme.colors.text_dim))
                             .child(if self.matches.is_empty() {
                                 "No matching commands".to_string()
                             } else {
