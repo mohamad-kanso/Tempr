@@ -51,6 +51,7 @@
 
 ## Next
 
+- [ ] A failed query shows `Query failed: query failed: query error: db error` — the PostgreSQL message (`relation "nope" does not exist`, code, position) is lost and the prefix is doubled. `describe()` in `tempr_db_postgres/src/driver.rs` unwraps the error chain at connect time only; apply it (and the `DbError` fields) on the execute path, and drop the second `query failed:` layer between `registry.rs` and `main_window.rs`. Seen 2026-12-01 during the theme check; not a theme issue.
 - [ ] TLS extras: per-connection CA file (`sslrootcert`), client certificate/key, CRL; make `verify-ca` genuinely skip hostname checks only if a user asks for it (D20 treats it as `verify-full`)
 - [ ] macOS/Windows CI runners for the gpui build (Linux-only today; transitive `zed-font-kit` git source on macOS must pass `cargo deny`)
 - [ ] Adopt Zed's `gpui-bench` agent skill as `.claude/skills/gpui-bench/`, dropping the macOS xctrace/Instruments sections for `perf`/`samply`: the pinned rev ships `#[gpui::bench]`, `BenchAppContext`, `bench_renderer`, `bench-support`. Use `bench_renderer` headless for the "10% of frames > 20 ms" item above (CPU layout/prepaint/paint/text shaping is the suspect, so Linux's no-GPU-submission limitation is acceptable). Benches must live in a crate that never enables `test-support` — Cargo unifies features per package, so a `tempr_ui` dev-dependency on `test-support` would leak into its bench graph (2026-09-11)
