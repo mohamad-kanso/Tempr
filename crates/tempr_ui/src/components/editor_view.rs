@@ -25,7 +25,7 @@ use tempr_services::IntelligenceService;
 
 use crate::components::completion_popup::{self, CompletionPopup};
 use crate::gpui_compat;
-use crate::theme;
+use crate::theme::{self, Theme};
 
 actions!(
     editor,
@@ -72,7 +72,6 @@ actions!(
 
 pub const KEY_CONTEXT: &str = "Editor";
 pub const LINE_HEIGHT: f32 = 22.0;
-pub const FONT_SIZE: f32 = 14.0;
 const GUTTER_WIDTH: f32 = 56.0;
 const TAB: &str = "  ";
 const POPUP_ROWS: usize = 12;
@@ -898,11 +897,17 @@ impl EditorView {
     /// are applied in query order onto a per-byte map, so a nested capture
     /// (e.g. a string inside a function call) overrides the enclosing one
     /// instead of being dropped.
-    fn runs_for_line(&self, line_start: usize, text: &str, font: gpui::Font) -> Vec<TextRun> {
+    fn runs_for_line(
+        &self,
+        theme: &Theme,
+        line_start: usize,
+        text: &str,
+        font: gpui::Font,
+    ) -> Vec<TextRun> {
         let base = TextRun {
             len: 0,
             font,
-            color: rgb(theme::TEXT).into(),
+            color: rgb(theme.colors.text).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -932,8 +937,8 @@ impl EditorView {
                 let a = diagnostic.range.start.max(line_start) - line_start;
                 let b = diagnostic.range.end.min(line_end) - line_start;
                 let style = match diagnostic.severity {
-                    Severity::Error => (theme::ERROR, false),
-                    Severity::Warning => (theme::WARNING, true),
+                    Severity::Error => (theme.colors.error, false),
+                    Severity::Warning => (theme.colors.warning, true),
                 };
                 for slot in &mut underlines[a..b] {
                     match slot {
@@ -946,7 +951,8 @@ impl EditorView {
 
         let mut runs: Vec<TextRun> = Vec::new();
         for (index, kind) in kinds.into_iter().enumerate() {
-            let color: gpui::Hsla = rgb(kind.map_or(theme::TEXT, theme::highlight_color)).into();
+            let color: gpui::Hsla =
+                rgb(kind.map_or(theme.colors.text, |k| theme.highlight_color(k))).into();
             let underline = underlines[index].map(|(color, wavy)| UnderlineStyle {
                 thickness: px(1.),
                 color: Some(rgb(color).into()),
@@ -965,7 +971,11 @@ impl EditorView {
         runs
     }
 
-    fn render_completion_popup(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_completion_popup(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (anchor, rows) = {
             let popup = self.completion.as_ref()?;
             (self.completion_anchor?, popup.items.len())
@@ -978,18 +988,19 @@ impl EditorView {
                     div()
                         .w(px(POPUP_WIDTH))
                         .h(height)
-                        .bg(rgb(theme::SURFACE_INPUT))
+                        .bg(rgb(theme.colors.surface_input))
                         .border_1()
-                        .border_color(rgb(theme::BORDER))
+                        .border_color(rgb(theme.colors.border))
                         .rounded(px(4.))
                         .overflow_hidden()
                         .child(
                             uniform_list(
                                 "completion-items",
                                 rows,
-                                cx.processor(|this, range: Range<usize>, _window, _cx| {
+                                cx.processor(|this, range: Range<usize>, _window, cx| {
+                                    let theme = theme::active(cx);
                                     range
-                                        .map(|index| this.render_completion_row(index))
+                                        .map(|index| this.render_completion_row(&theme, index))
                                         .collect::<Vec<_>>()
                                 }),
                             )
@@ -1001,7 +1012,7 @@ impl EditorView {
         )
     }
 
-    fn render_completion_row(&self, index: usize) -> AnyElement {
+    fn render_completion_row(&self, theme: &Theme, index: usize) -> AnyElement {
         let Some(popup) = &self.completion else {
             return div().into_any_element();
         };
@@ -1017,34 +1028,38 @@ impl EditorView {
             .h(px(POPUP_ROW_HEIGHT))
             .px_2()
             .bg(rgb(if selected {
-                theme::SURFACE_RAISED
+                theme.colors.surface_raised
             } else {
-                theme::SURFACE_INPUT
+                theme.colors.surface_input
             }))
             .child(
                 div()
                     .flex_1()
-                    .text_color(rgb(if selected { theme::ACCENT } else { theme::TEXT }))
+                    .text_color(rgb(if selected {
+                        theme.colors.accent
+                    } else {
+                        theme.colors.text
+                    }))
                     .child(item.label.clone()),
             )
             .child(
                 div()
                     .w(px(52.))
                     .text_size(px(11.))
-                    .text_color(rgb(theme::TEXT_DIM))
+                    .text_color(rgb(theme.colors.text_dim))
                     .child(CompletionPopup::kind_label(item.kind)),
             )
             .child(
                 div()
                     .max_w(px(180.))
                     .text_size(px(11.))
-                    .text_color(rgb(theme::TEXT_DIM))
+                    .text_color(rgb(theme.colors.text_dim))
                     .child(item.detail.clone()),
             )
             .into_any_element()
     }
 
-    fn render_hover_card(&self) -> Option<AnyElement> {
+    fn render_hover_card(&self, theme: &Theme) -> Option<AnyElement> {
         let card = self.hover.as_ref()?;
         let anchor = card.anchor?;
         Some(
@@ -1054,12 +1069,12 @@ impl EditorView {
                     div()
                         .w(px(440.))
                         .p_2()
-                        .bg(rgb(theme::SURFACE_RAISED))
+                        .bg(rgb(theme.colors.surface_raised))
                         .border_1()
-                        .border_color(rgb(theme::BORDER))
+                        .border_color(rgb(theme.colors.border))
                         .rounded(px(4.))
                         .text_size(px(12.))
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme.colors.text))
                         .flex()
                         .flex_col()
                         .children(
@@ -1073,7 +1088,7 @@ impl EditorView {
         )
     }
 
-    fn render_line(&self, line: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_line(&self, theme: &Theme, line: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let primary_line = self.buffer.point_for_offset(self.primary().head).line;
         let current = line == primary_line;
         div()
@@ -1082,18 +1097,18 @@ impl EditorView {
             .h(px(LINE_HEIGHT))
             .w_full()
             .bg(rgb(if current {
-                theme::EDITOR_CURRENT_LINE
+                theme.colors.current_line
             } else {
-                theme::SURFACE
+                theme.colors.surface
             }))
             .child(
                 div()
                     .w(px(GUTTER_WIDTH))
                     .pr_3()
                     .text_color(rgb(if current {
-                        theme::TEXT_DIM
+                        theme.colors.text_dim
                     } else {
-                        theme::EDITOR_GUTTER
+                        theme.colors.gutter
                     }))
                     .flex()
                     .justify_end()
@@ -1232,9 +1247,10 @@ impl EntityInputHandler for EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::active(cx);
         let line_count = self.buffer.len_lines();
-        let popup = self.render_completion_popup(cx);
-        let hover = self.render_hover_card();
+        let popup = self.render_completion_popup(&theme, cx);
+        let hover = self.render_hover_card(&theme);
         div()
             .key_context(if self.completion_open() {
                 completion_popup::KEY_CONTEXT
@@ -1288,10 +1304,10 @@ impl Render for EditorView {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_exit(cx.listener(Self::on_mouse_exit))
             .size_full()
-            .bg(rgb(theme::SURFACE))
-            .text_size(px(FONT_SIZE))
+            .bg(rgb(theme.colors.surface))
+            .text_size(px(theme.fonts.mono_size))
             .line_height(px(LINE_HEIGHT))
-            .font_family("monospace")
+            .font_family(theme.fonts.mono_family.clone())
             .child(
                 uniform_list(
                     "editor-lines",
@@ -1309,8 +1325,9 @@ impl Render for EditorView {
                         let end = this.buffer.line_end_of(range.end - 1);
                         this.visible_highlights = this.buffer.highlights(start..end);
                         this.visible_highlights.sort_by_key(|h| h.range.start);
+                        let theme = theme::active(cx);
                         range
-                            .map(|line| this.render_line(line, cx))
+                            .map(|line| this.render_line(&theme, line, cx))
                             .collect::<Vec<_>>()
                     }),
                 )
@@ -1381,12 +1398,13 @@ impl gpui::Element for LineElement {
         window: &mut Window,
         cx: &mut App,
     ) -> LinePrepaint {
+        let theme = theme::active(cx);
         let view = self.view.read(cx);
         let text: SharedString = view.buffer.line(self.line).unwrap_or_default().into();
         let start = view.buffer.line_start_of(self.line);
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
-        let runs = view.runs_for_line(start, &text, style.font());
+        let runs = view.runs_for_line(&theme, start, &text, style.font());
         let shaped = window
             .text_system()
             .shape_line(text.clone(), font_size, &runs, None);
@@ -1413,7 +1431,7 @@ impl gpui::Element for LineElement {
                         point(bounds.left() + x0, bounds.top()),
                         point(bounds.left() + x1.max(x0 + px(4.)), bounds.bottom()),
                     ),
-                    theme::selection_fill(),
+                    theme.selection_fill(),
                 ));
             }
             if s.head >= start && s.head <= line_end {
@@ -1423,7 +1441,7 @@ impl gpui::Element for LineElement {
                         point(bounds.left() + x, bounds.top()),
                         size(px(2.), bounds.size.height),
                     ),
-                    rgb(theme::ACCENT),
+                    rgb(theme.colors.accent),
                 ));
             }
         }
@@ -1871,7 +1889,8 @@ mod view_tests {
         assert!(editor.update(cx, |editor, cx| editor.on_diagnostics(cx)));
 
         let runs = editor.read_with(cx, |editor, _| {
-            editor.runs_for_line(0, text, gpui::Font::default())
+            let theme = Theme::new(theme::builtin::dark());
+            editor.runs_for_line(&theme, 0, text, gpui::Font::default())
         });
         let mut underlined = Vec::new();
         let mut offset = 0;
@@ -1886,7 +1905,7 @@ mod view_tests {
         assert_eq!(range, &(7..9), "only `zz` is underlined");
         assert_eq!(
             style.color,
-            Some(gpui::rgb(crate::theme::ERROR).into()),
+            Some(gpui::rgb(theme::builtin::dark().colors.error).into()),
             "errors use the error color"
         );
         assert!(!style.wavy, "errors are solid");

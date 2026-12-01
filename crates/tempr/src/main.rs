@@ -13,7 +13,7 @@ use tempr_domain::{Connection, ConnectionId, DriverKind, SecretRef, TlsMode};
 use tempr_events::{AppEventKind, EventBus, EventFilter};
 use tempr_services::{
     CommandService, ConnectionService, IntelligenceService, PluginService, QueryService,
-    SchemaService, ServiceRegistry,
+    SchemaService, ServiceRegistry, ThemeService,
 };
 use tempr_ui::{DevOptions, Services, gpui_compat};
 
@@ -216,10 +216,24 @@ fn main() -> Result<()> {
     services
         .command
         .set_keybinding_layers(vec![user_settings.keybindings.clone(), workspace_keys]);
-    // Both files can be broken at once; the status bar shows one line.
-    let startup_notice = match (settings_notice, workspace_notice) {
-        (Some(a), Some(b)) => Some(format!("{a} · {b}")),
-        (a, b) => a.or(b),
+    // Themes resolve after plugin activation (so plugin themes exist) and
+    // before the window is created. A bad name or accent falls back to the
+    // default theme with a notice, like the keybinding layers above.
+    let theme_startup = ThemeService::resolve(
+        tempr_ui::theme::builtin::all(),
+        services.plugin.themes(),
+        tempr_ui::theme::builtin::DEFAULT_NAME,
+        &user_settings.theme,
+        tempr_workspace::user_settings_path(),
+    )?;
+    let theme = theme_startup.service;
+    // Any of the three can be broken at once; the status bar shows one line.
+    let startup_notice = {
+        let notices: Vec<String> = [settings_notice, workspace_notice, theme_startup.notice]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!notices.is_empty()).then(|| notices.join(" · "))
     };
 
     // Keyboard-only audit: print every command with its effective keys.
@@ -303,6 +317,7 @@ fn main() -> Result<()> {
         })
         .detach();
 
+        cx.set_global(tempr_ui::theme::Theme::new(theme.active()));
         let ui_services = Services {
             bus: services.bus.clone(),
             connection: services.connection.clone(),
@@ -311,6 +326,7 @@ fn main() -> Result<()> {
             schema: services.schema.clone(),
             intelligence: services.intelligence.clone(),
             plugin: services.plugin.clone(),
+            theme: theme.clone(),
             workspace_root: workspace_manifest_path()
                 .parent()
                 .map(std::path::Path::to_path_buf),

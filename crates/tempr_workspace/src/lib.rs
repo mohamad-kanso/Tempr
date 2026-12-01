@@ -17,7 +17,7 @@ pub use manifest::{
     parse_manifest,
 };
 pub use settings::{
-    UserSettings, load_user_settings, load_user_settings_from, parse_user_settings,
-    user_settings_path,
+    ThemeSettings, UserSettings, load_user_settings, load_user_settings_from, parse_user_settings,
+    save_theme_choice, user_settings_path,
 };
 pub use storage::{CatalogCacheFile, FileCatalogCache, FileSystemStorage, Storage};

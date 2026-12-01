@@ -59,7 +59,7 @@ Verified against the local zed clone (gpui `0.2.2`):
 | 2D data grid | **Nothing.** `examples/data_table.rs` is a demo, not a component | Build `Table` on top of `uniform_list` (rows) + column virtualization — see [13 — Result Grid](./13-result-grid.md) |
 | Text input | **Nothing.** `examples/input.rs` (778 lines) is the reference hand-rolled `TextInput`: `EntityInputHandler`/`ElementInputHandler` (IME + marked range), `FocusHandle`/`Focusable`, `selected_range`/`selection_reversed`, custom `Element` shaping via `ShapedLine`, `actions!` for Backspace/Delete/arrows/Home/End/SelectAll/Copy/Cut/Paste | Tempr's SQL editor is custom anyway ([ADR-0003](adr/0003-custom-sql-editor.md)); `examples/input.rs` is the starting point for single-line `Input` |
 | Animation | `Animation`, `AnimationExt` (`use gpui::AnimationExt as _`), `Transformation`, easings `ease_in_out`, `bounce(..)`, `percentage(delta)` — `element.with_animation(id, Animation::new(dur).repeat().with_easing(..), \|el, delta\| …)` | Spinners for long-running queries |
-| Theme | **Nothing usable** — `ActiveTheme`/`cx.theme()` lives in GPL `crates/theme` | Tempr's own `ThemeData` ([08 — Plugin API](./08-plugin-api.md), stage 2) |
+| Theme | **Nothing usable** — `ActiveTheme`/`cx.theme()` lives in GPL `crates/theme` | Tempr's own `ThemeData` ([08 — Plugin API](./08-plugin-api.md)) behind the `Theme` global |
 | Accessibility | `accesskit` is a core dep; `examples/a11y.rs`, `tab_stop.rs`, `focus_visible.rs` show focus/tab-stop APIs | Wire `aria`-equivalent metadata per component |
 
 Useful examples to read before writing a component: `hello_world.rs`, `input.rs`, `uniform_list.rs`, `list_example.rs` (chat-style `ListAlignment::Bottom` + manual scrollbar math), `data_table.rs`, `grid_layout.rs`, `tree.rs`, `popover.rs`, `drag_drop.rs`, `scrollable.rs`, `text*.rs`, `animation.rs`, `view_example/`, `move_entity_between_windows.rs`.
@@ -152,6 +152,7 @@ main_window::RunQuery              Run Query                      Query        M
 schema::Refresh                    Schema: Refresh                Schema       MainWindow && !Modal   yes  ctrl-shift-r, cmd-shift-r
 schema::RefreshIncremental         Schema: Refresh (Incremental)  Schema       MainWindow && !Modal   yes  ctrl-alt-r, cmd-alt-r
 schema::RefreshAllSchemas          Schema: Refresh All Schemas    Schema       MainWindow && !Modal   yes  ctrl-alt-shift-r, cmd-alt-shift-r
+theme::CycleTheme                  Theme: Cycle                   View         MainWindow && !Modal   yes  ctrl-alt-t, cmd-alt-t
 main_window::DebugScrollBenchmark  Debug: Scroll Benchmark        View         MainWindow && !Modal   yes  ctrl-shift-b, cmd-shift-b
 main_window::TogglePalette         Toggle Command Palette         View         (global)               -    ctrl-shift-p, cmd-shift-p
 ```
@@ -508,7 +509,10 @@ This is a **v0.2+** target. v0.1 will have keyboard navigation but not full scre
 
 ### Theming System Integration
 
-When [08 — Plugin API](./08-plugin-api.md) ships dark/light themes in Phase 4 stage 2, each view's `render()` will read tokens from the resolved `ThemeData`. The component library must never hard-code colors. This is enforced by code review and, in the future, by a custom `clippy` lint that flags hardcoded hex colors in `src/ui/`.
+Every view reads the active theme from the `Theme` GPUI global at render time: `let theme = theme::active(cx);` then `theme.colors.surface`, `theme.highlight_color(kind)`, `theme.fonts.mono_family`. Private helpers take `&Theme`; components never hard-code a colour. This is enforced by a test (`theme::tests::components_hard_code_no_colours`) that fails on a hex literal or a removed palette const in non-test code outside `theme/`.
+
+Resolution (builtin → plugin → `[theme]` in `settings.toml`, hex parsing, fallback notice) and write-back live in `ThemeService` (D42); the view only dispatches `theme::CycleTheme` (ctrl-alt-t), swaps the global and calls `cx.refresh_windows()`. The font sizes used by a handful of fixed-size labels (status bar, hints, popup rows) stay local constants for now (docs/TODO.md).
+
 
 ### Virtualized List/Table Performance
 

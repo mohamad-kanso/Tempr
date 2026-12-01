@@ -12,7 +12,7 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
-    fill, point, prelude::*, px, relative, rgb, rgba, size,
+    fill, point, prelude::*, px, relative, rgb, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -520,6 +520,7 @@ impl Element for InputElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let theme = theme::active(cx);
         let input = self.input.read(cx);
         let content = input.content.clone();
         let selected_range = input.selected_range.clone();
@@ -527,7 +528,7 @@ impl Element for InputElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), rgb(theme::TEXT_DIM).into())
+            (input.placeholder.clone(), rgb(theme.colors.text_dim).into())
         } else {
             (content, style.color)
         };
@@ -581,7 +582,7 @@ impl Element for InputElement {
                         point(bounds.left() + cursor_pos, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
-                    rgb(theme::ACCENT),
+                    rgb(theme.colors.accent),
                 )),
             )
         } else {
@@ -597,7 +598,7 @@ impl Element for InputElement {
                             bounds.bottom(),
                         ),
                     ),
-                    rgba((theme::SELECTION << 8) | 0x40),
+                    theme.selection_fill(),
                 )),
                 None,
             )
@@ -657,6 +658,7 @@ impl Element for InputElement {
 
 impl Render for Input {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::active(cx);
         div()
             .flex()
             .key_context(KEY_CONTEXT)
@@ -681,17 +683,17 @@ impl Render for Input {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
             .line_height(px(24.))
-            .text_size(px(14.))
-            .text_color(rgb(theme::TEXT))
+            .text_size(px(theme.fonts.ui_size))
+            .text_color(rgb(theme.colors.text))
             .child(
                 div()
                     .h(px(24. + 6. * 2.))
                     .w_full()
                     .px(px(8.))
                     .py(px(6.))
-                    .bg(rgb(theme::SURFACE_INPUT))
+                    .bg(rgb(theme.colors.surface_input))
                     .border_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(rgb(theme.colors.border))
                     .rounded_md()
                     .child(InputElement { input: cx.entity() }),
             )

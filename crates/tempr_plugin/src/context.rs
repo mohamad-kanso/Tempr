@@ -14,6 +14,7 @@ use tempr_events::EventBus;
 
 use crate::error::PluginError;
 use crate::extension::{CompletionProvider, Panel, PluginCommandSpec, ResultRenderer};
+use crate::theme::ThemeData;
 
 /// Registrations collected during one `activate` call.
 #[derive(Default)]
@@ -23,6 +24,7 @@ pub struct Registrations {
     pub result_renderers: Vec<Arc<dyn ResultRenderer>>,
     pub commands: Vec<PluginCommandSpec>,
     pub panels: Vec<Arc<dyn Panel>>,
+    pub themes: Vec<ThemeData>,
 }
 
 impl Registrations {
@@ -32,6 +34,7 @@ impl Registrations {
             && self.result_renderers.is_empty()
             && self.commands.is_empty()
             && self.panels.is_empty()
+            && self.themes.is_empty()
     }
 }
 
@@ -147,6 +150,25 @@ impl<'a> PluginContext<'a> {
         Ok(())
     }
 
+    /// Themes are selected by `name`, so two with the same name are a bug
+    /// (spec §5). The name is not namespaced: `tempr-dark` is how a user
+    /// refers to it in `settings.toml`.
+    pub fn register_theme(&mut self, theme: ThemeData) -> Result<(), PluginError> {
+        if self
+            .registrations
+            .themes
+            .iter()
+            .any(|t| t.name == theme.name)
+        {
+            return Err(PluginError::DuplicateRegistration {
+                kind: "theme",
+                id: theme.name.to_string(),
+            });
+        }
+        self.registrations.themes.push(theme);
+        Ok(())
+    }
+
     /// Consumed by `PluginService` after a successful `activate`.
     pub fn into_registrations(self) -> Registrations {
         self.registrations
@@ -191,6 +213,22 @@ mod tests {
         ) -> Result<Box<dyn DriverConnection>, DriverError> {
             Err(DriverError::Unsupported("not a real driver".into()))
         }
+    }
+
+    #[test]
+    fn a_plugin_may_not_register_two_themes_with_one_name() {
+        let bus = EventBus::new();
+        let mut cx =
+            PluginContext::new(PluginId::derived("dev.tempr.demo"), "dev.tempr.demo", &bus);
+        cx.register_theme(crate::theme::tests::sample("midnight"))
+            .expect("first");
+
+        let err = cx
+            .register_theme(crate::theme::tests::sample("midnight"))
+            .expect_err("second");
+
+        assert_eq!(err.registration_kind(), Some("theme"));
+        assert_eq!(cx.into_registrations().themes.len(), 1);
     }
 
     struct FakePanel(&'static str);

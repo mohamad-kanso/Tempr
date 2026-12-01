@@ -85,7 +85,7 @@ types it re-exports; a plugin never depends on `tempr_services`, `tempr_ui`,
 ### Plugin Manifest
 
 ```rust
-pub const PLUGIN_API_VERSION: (u16, u16) = (0, 1);
+pub const PLUGIN_API_VERSION: (u16, u16) = (0, 2);
 
 pub struct PluginManifest {
     pub id: &'static str,              // reverse-domain, unique: "dev.tempr.postgres"
@@ -159,6 +159,7 @@ impl PluginContext<'_> {
     pub fn register_result_renderer(&mut self, r: Arc<dyn ResultRenderer>) -> Result<(), PluginError>;
     pub fn register_command(&mut self, c: PluginCommandSpec) -> Result<(), PluginError>;
     pub fn register_panel(&mut self, p: Arc<dyn Panel>) -> Result<(), PluginError>;
+    pub fn register_theme(&mut self, t: ThemeData) -> Result<(), PluginError>;
 }
 ```
 
@@ -299,13 +300,22 @@ commands. Two host constraints shape this:
 `no_json` keeps `serde` and `schemars` out of the plugin surface — Tempr installs
 every binding in code, never from a JSON keymap.
 
+### Themes (API 0.2)
+
+`register_theme(ThemeData)` registers a theme as *data*, not a `ThemeProvider`
+trait: a static theme has no behaviour, so a trait would add a vtable and a name
+method for nothing (spec decision 4). `ThemeData` (`tempr_plugin::theme`) holds
+`0xRRGGBB` colours, one foreground per `HighlightKind` (indexed by
+`HighlightKind::index`, the kind itself lives in `tempr_domain`, D41), and the
+font choice. Themes are selected by `name`: a duplicate name is a
+`DuplicateRegistration`, within one plugin or across plugins, and the loser is
+marked `Failed` with nothing installed. A plugin theme cannot replace a builtin
+(`tempr-dark`, `tempr-light`): the builtin wins and the host reports it. The
+`0.1` → `0.2` bump is additive; the compatibility check compares the major only,
+so a plugin declaring `0.1` still loads.
+
 ### Not in the shipped API
 
-- **Themes.** Stage 2 adds `register_theme(ThemeData)` as *data*, not a
-  `ThemeProvider` trait: a static theme has no behaviour, so a trait would add a
-  vtable and a name method for nothing (spec decision 4). Nothing
-  theme-related exists in `tempr_plugin` yet, deliberately — `0.x` may grow, but
-  it must not publish a type with no consumer.
 - **AI providers.** `AiProvider` was dropped from the v1 API: there is no AI
   surface to consume it, so it would be an untested type frozen into the
   contract. It remains a post-v1 idea.

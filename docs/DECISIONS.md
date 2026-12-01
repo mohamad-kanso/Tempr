@@ -60,6 +60,9 @@
 | D38 | 2026-11-19 | Plugin activation is ordered, atomic and panic-isolated; services are wired to the registries after activation, not in constructors | Claude (Phase 4 stage 1) |
 | D39 | 2026-11-19 | Every build/test/run in this project executes under a 4 GB memory cap | User directive |
 | D40 | 2026-11-20 | Layer rules are enforced by an allowlist test over `cargo metadata` (new dev-dependency `cargo_metadata`) | Claude (user-approved next step) |
+| D41 | 2026-11-30 | `HighlightKind` moves to `tempr_domain` so a theme can size its colour table without a `tempr_plugin → tempr_editor` edge | Claude (Phase 4 stage 2) |
+| D42 | 2026-12-01 | Theme resolution and write-back live in `ThemeService` (`tempr_services`), not in a view; the UI reads a GPUI global | Claude (Phase 4 stage 2) |
+| D43 | 2026-12-01 | `toml_edit` 0.22 becomes a direct dependency of `tempr_workspace` for comment-preserving `settings.toml` write-back | Claude (Phase 4 stage 2) |
 
 ---
 
@@ -459,3 +462,30 @@
 **Decision**: `crates/tempr/tests/architecture.rs` reads the workspace graph with the `cargo_metadata` crate (`--no-deps`, dev-dependencies excluded) and checks it against an exact allowlist of internal edges per crate. It also asserts that only the binary depends on `tempr_ui`, that only `tempr_ui` and `tempr_plugin` name `gpui*`, that plugin crates import only `tempr_plugin`, and that every workspace crate is classified. A second test seeds each violation into a synthetic graph so the checker cannot pass while enforcing nothing.
 **Why**: D6 (no business logic in UI) and the dependency rule were "enforced by Cargo" only in the sense that a missing `[dependencies]` line fails to compile; adding the line is the violation, and nothing caught it except review. `cargo modules --acyclic` is unusable for this (it reports method-to-own-type cycles) and is per-crate, so it cannot see cross-crate edges. `cargo_metadata` was chosen over `guppy`: it is already the format `cargo metadata` emits, pulls in four small crates (`camino`, `semver`, `cargo-platform`, `cargo_metadata`) and needs no graph queries, only direct edges.
 **Consequences**: a legitimate new internal edge now requires editing `ALLOWED` in the same PR, which is the intended review prompt. Only direct dependencies are checked, so a transitive path to GPUI (`tempr_services` → `tempr_plugin` → `gpui`) is allowed by design, as docs/14-project-layout.md already states. The dependency is dev-only and passes `cargo deny check`.
+
+---
+
+## D41 — `HighlightKind` lives in `tempr_domain` (2026-11-30)
+
+**By**: Claude, implementing Phase 4 stage 2 as planned in `docs/superpowers/plans/2026-11-30-ph4-stage2-themes.md` (approved with PR #38).
+**Decision**: `HighlightKind`, with `COUNT`, `ALL` and an exhaustive `index()`, is defined in `tempr_domain::highlight`. `tempr_editor` re-exports it (`pub use`), so existing imports keep compiling. `ThemeData` will hold `highlight: [u32; HighlightKind::COUNT]` (the spec's `[[u32; 3]; COUNT]` was a typo for one foreground per kind).
+**Why**: the spec puts `ThemeData` in `tempr_plugin::theme` and sizes its highlight table by `HighlightKind::COUNT`, but the kind lived in `tempr_editor`, and the layer test from D40 allows `tempr_plugin` only `tempr_domain`, `tempr_events` and `tempr_db`. Adding the edge would make every plugin crate's API depend on the editor; moving a plain enum down costs nothing. Stage 1 made the same move for `CompletionItem` (D34).
+**Consequences**: the compile-time exhaustiveness guard moves from the UI's colour `match` to `HighlightKind::index()`, and a test fails until `COUNT` and `ALL` follow a new variant. `architecture.rs` needs no edit.
+
+---
+
+## D42 — `ThemeService` owns theme resolution and persistence (2026-12-01)
+
+**By**: Claude, implementing stage 2 of Phase 4 (plan approved with PR #38).
+**Decision**: `tempr_services::ThemeService::resolve` merges builtin themes (passed in by the binary, because they live in `tempr_ui`), plugin themes and the user's `[theme]` settings into one name-ordered list. A plugin theme may not reuse a builtin name; an unknown theme name or malformed accent falls back to `tempr-dark` and returns one notice for the status bar. `cycle`, `select` and `persist` are the only mutations. `persist` runs the file write on a blocking thread, serialised by a lock that reads the active name inside it, so the file always ends at the latest choice. Views read a `Theme` GPUI global and dispatch `theme::CycleTheme`; they hold no resolution or I/O logic.
+**Why**: D6 forbids logic in views and the hard rules forbid blocking the UI thread; parsing hex, merging registries and rewriting a user file are both. The shape mirrors keybindings (D23/D24): load and validate once at startup, never lock the user out of a working UI.
+**Consequences**: `tempr_services` cannot see `tempr_ui`, so builtin themes are injected rather than imported. The accent override applies to whichever theme is active, including after cycling. A settings file that does not parse is never overwritten: `persist` reports the error and the choice lasts for the session only.
+
+---
+
+## D43 — `toml_edit` for settings write-back (2026-12-01)
+
+**By**: Claude (new dependency, so a decision entry is required).
+**Decision**: `tempr_workspace` depends directly on `toml_edit = "0.22"` and `save_theme_choice` edits `settings.toml` through `toml_edit::DocumentMut`, writing a uniquely named temp file and renaming it over the target.
+**Why**: the `toml` crate round-trips through a value tree, which would drop the user's comments and formatting and re-order their `[keybindings]`. `toml_edit` 0.22.27 is already in the lock file as `toml` 0.8's own dependency, so this adds no crate to the build (the lock file gains one dependency edge). The unique temp name avoids the fixed-name race parked in docs/TODO.md for `save_manifest`.
+**Consequences**: write-back preserves everything outside `[theme].name`. A `settings.toml` that fails to parse is reported and left untouched. If `toml` is bumped past `toml_edit` 0.22, the two must move together.

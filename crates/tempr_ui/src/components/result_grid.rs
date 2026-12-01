@@ -15,7 +15,7 @@ use gpui::{
 use tempr_domain::{Batch, ColumnSpec, PluginId, Value};
 use tempr_plugin::ResultRenderer;
 
-use crate::theme;
+use crate::theme::{self, Theme};
 use crate::value_format::format_value;
 
 pub const ROW_HEIGHT: f32 = 24.0;
@@ -146,7 +146,7 @@ impl ResultGrid {
             .flex_shrink_0()
     }
 
-    fn render_cell(text: String, is_null: bool) -> impl IntoElement {
+    fn render_cell(theme: &Theme, text: String, is_null: bool) -> impl IntoElement {
         div()
             .w(px(COLUMN_WIDTH))
             .h_full()
@@ -156,11 +156,11 @@ impl ResultGrid {
             .overflow_hidden()
             .whitespace_nowrap()
             .border_r_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme.colors.border))
             .text_color(rgb(if is_null {
-                theme::TEXT_DIM
+                theme.colors.text_dim
             } else {
-                theme::TEXT
+                theme.colors.text
             }))
             .child(text)
     }
@@ -168,7 +168,7 @@ impl ResultGrid {
     /// One cell: a plugin renderer when the column has one and the value is
     /// not NULL, otherwise the built-in text formatter. NULL never reaches a
     /// plugin — the grid owns the null style.
-    fn render_value_cell(&self, column: usize, value: &Value) -> AnyElement {
+    fn render_value_cell(&self, theme: &Theme, column: usize, value: &Value) -> AnyElement {
         if !matches!(value, Value::Null)
             && let Some(index) = self.renderer_for(column)
         {
@@ -181,24 +181,25 @@ impl ResultGrid {
                 .items_center()
                 .overflow_hidden()
                 .border_r_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(theme.colors.border))
                 .child(rendered)
                 .into_any_element();
         }
-        Self::render_cell(format_value(value), matches!(value, Value::Null)).into_any_element()
+        Self::render_cell(theme, format_value(value), matches!(value, Value::Null))
+            .into_any_element()
     }
 
-    fn render_row(&self, ix: usize, visible: std::ops::Range<usize>) -> AnyElement {
+    fn render_row(&self, theme: &Theme, ix: usize, visible: std::ops::Range<usize>) -> AnyElement {
         let row = &self.rows[ix];
         let bg = if ix.is_multiple_of(2) {
-            theme::SURFACE
+            theme.colors.surface
         } else {
-            theme::SURFACE_RAISED
+            theme.colors.surface_raised
         };
         let start = visible.start;
         let cells = visible.map(|column| match row.get(column) {
-            Some(value) => self.render_value_cell(column, value),
-            None => Self::render_cell(String::new(), false).into_any_element(),
+            Some(value) => self.render_value_cell(theme, column, value),
+            None => Self::render_cell(theme, String::new(), false).into_any_element(),
         });
         div()
             .id(ix)
@@ -213,15 +214,15 @@ impl ResultGrid {
             .into_any_element()
     }
 
-    fn render_header(&self, visible: std::ops::Range<usize>) -> impl IntoElement {
+    fn render_header(&self, theme: &Theme, visible: std::ops::Range<usize>) -> impl IntoElement {
         div()
             .flex()
             .h(px(HEADER_HEIGHT))
             .w(px(self.total_width()))
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme.colors.surface_raised))
             .border_b_1()
-            .border_color(rgb(theme::BORDER))
-            .text_color(rgb(theme::ACCENT))
+            .border_color(rgb(theme.colors.border))
+            .text_color(rgb(theme.colors.accent))
             .children(
                 std::iter::once(Self::column_spacer(visible.start).into_any_element()).chain(
                     visible.map(|column| {
@@ -235,7 +236,7 @@ impl ResultGrid {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .border_r_1()
-                            .border_color(rgb(theme::BORDER))
+                            .border_color(rgb(theme.colors.border))
                             .child(format!("{} · {}", c.name, c.data_type))
                             .into_any_element()
                     }),
@@ -266,11 +267,12 @@ fn visible_column_range(
 
 impl Render for ResultGrid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::active(cx);
         if self.columns.is_empty() {
             return div()
                 .size_full()
                 .p_3()
-                .text_color(rgb(theme::TEXT_DIM))
+                .text_color(rgb(theme.colors.text_dim))
                 .child(self.message.clone().unwrap_or_default())
                 .into_any_element();
         }
@@ -314,16 +316,17 @@ impl Render for ResultGrid {
                     // wheel scrolls rows anywhere in the grid, not only over them.
                     .min_w_full()
                     .w(px(self.total_width()))
-                    .child(self.render_header(visible.clone()))
+                    .child(self.render_header(&theme, visible.clone()))
                     .child(div().flex_1().min_h_0().child({
                         let mut rows = uniform_list(
                             "result-rows",
                             row_count,
                             cx.processor(
-                                move |this, range: std::ops::Range<usize>, _window, _cx| {
+                                move |this, range: std::ops::Range<usize>, _window, cx| {
                                     this.last_rendered = range.clone();
+                                    let theme = theme::active(cx);
                                     range
-                                        .map(|ix| this.render_row(ix, visible.clone()))
+                                        .map(|ix| this.render_row(&theme, ix, visible.clone()))
                                         .collect::<Vec<_>>()
                                 },
                             ),
